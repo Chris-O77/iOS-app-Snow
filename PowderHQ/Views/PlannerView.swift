@@ -26,7 +26,7 @@ struct PlannerView: View {
                 .padding(.bottom, 24)
             }
             .background(Theme.ground)
-            .refreshable { await store.refresh() }
+            .refreshable { await store.refresh(manual: true) }
             .navigationTitle("Day planner")
             .toolbar { UpdatedButton() }
             .navigationDestination(for: String.self) { DetailView(id: $0) }

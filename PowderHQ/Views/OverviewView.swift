@@ -35,7 +35,7 @@ struct OverviewView: View {
                 }
             }
             .background(Theme.ground)
-            .refreshable { await store.refresh() }
+            .refreshable { await store.refresh(manual: true) }
             .navigationTitle("Powder HQ")
             .toolbar { UpdatedButton() }
             .navigationDestination(for: String.self) { DetailView(id: $0) }
@@ -49,7 +49,7 @@ struct UpdatedButton: ToolbarContent {
     var body: some ToolbarContent {
         ToolbarItem(placement: .topBarLeading) { FilterMenu() }
         ToolbarItem(placement: .topBarTrailing) {
-            Button { Task { await store.refresh() } } label: {
+            Button { Task { await store.refresh(manual: true) } } label: {
                 HStack(spacing: 6) {
                     Image(systemName: "arrow.clockwise")
                         .symbolEffect(.pulse, isActive: store.loading)

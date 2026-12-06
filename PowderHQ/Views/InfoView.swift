@@ -7,6 +7,7 @@ struct InfoView: View {
     @State private var customLat = ""
     @State private var customLon = ""
     @State private var coordError: String?
+    @State private var tokenDraft = ""
 
     private let sourceNames: [String: (String, String)] = [
         "om": ("Open-Meteo forecast", "https://open-meteo.com"),
@@ -26,6 +27,7 @@ struct InfoView: View {
         NavigationStack {
             List {
                 homeSection
+                accessSection
                 Section("All-time high scores") {
                     ForEach(store.data?.hiscore.prefix(10).map { $0 } ?? []) { h in
                         NavigationLink(value: h.id) {
@@ -106,6 +108,31 @@ struct InfoView: View {
         } footer: {
             Text(store.home.isDefault ? "Drive times are route calculations from \(store.home.name)." :
                     "Drive times from \(store.home.name) are estimates from the straight-line distance, usually within about 15%.")
+        }
+    }
+
+    private var accessSection: some View {
+        Section {
+            SecureField("GitHub token (only for a private repository)", text: $tokenDraft)
+                .textInputAutocapitalization(.never)
+                .autocorrectionDisabled()
+            HStack {
+                Button("Save and update") {
+                    store.githubToken = tokenDraft
+                    Task { await store.refresh(manual: true) }
+                }
+                .disabled(tokenDraft.isEmpty)
+                Spacer()
+                if !store.githubToken.isEmpty {
+                    Button("Remove", role: .destructive) { store.githubToken = ""; tokenDraft = "" }
+                }
+            }
+        } header: {
+            Text("Data access")
+        } footer: {
+            Text(store.githubToken.isEmpty
+                 ? "The app reads its data from the public GitHub repository. If you make the repository private, create a fine-grained token on GitHub with read-only access to Contents of this repository only, and paste it here."
+                 : "A token is saved in the Keychain on this iPhone; the app reads the data through the GitHub API.")
         }
     }
 

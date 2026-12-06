@@ -9,6 +9,11 @@ struct PowderHQApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(store)
+                .alert("Update", isPresented: Binding(get: { store.notice != nil }, set: { if !$0 { store.notice = nil } })) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text(store.notice ?? "")
+                }
                 .tint(Theme.accent)
                 .task { await store.refresh() }
                 .onChange(of: phase) { _, p in

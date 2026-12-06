@@ -38,7 +38,7 @@ struct AreasView: View {
             }
             .overlay { if rows.isEmpty && store.data != nil { ContentUnavailableView("No area matches", systemImage: "line.3.horizontal.decrease.circle", description: Text("Change the search or the filters.")) } }
             .searchable(text: $query, prompt: "Search area or canton")
-            .refreshable { await store.refresh() }
+            .refreshable { await store.refresh(manual: true) }
             .navigationTitle("All areas")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {

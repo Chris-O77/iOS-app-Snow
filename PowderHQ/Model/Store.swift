@@ -1,4 +1,5 @@
 import Foundation
+import Security
 import SwiftUI
 
 /// Loads the published data from GitHub, keeps an offline copy, and holds the user's favourites, filters and home.
@@ -11,6 +12,8 @@ final class Store: ObservableObject {
     @Published private(set) var derived: [String: Derived] = [:]
     @Published private(set) var loading = false
     @Published private(set) var message: String?
+    /// Result of an update the user started with the button, shown as an alert.
+    @Published var notice: String?
 
     // filters (shared by all tabs)
     @Published var minKm: Double = 0
@@ -39,10 +42,12 @@ final class Store: ObservableObject {
         apply(resortsData: r, dataData: d)
     }
 
-    func refresh() async {
+    /// Downloads the newest data. `manual` is true when the user pressed the update button or pulled to refresh.
+    func refresh(manual: Bool = false) async {
         guard !loading else { return }
         loading = true
         defer { loading = false }
+        let before = data?.updated
         do {
             async let r = fetch("resorts.json")
             async let d = fetch("data.json")
@@ -51,20 +56,60 @@ final class Store: ObservableObject {
                 try? rd.write(to: cacheDir.appendingPathComponent("resorts.json"))
                 try? dd.write(to: cacheDir.appendingPathComponent("data.json"))
                 message = nil
+                if manual, let now = data?.updated, let before, now <= before {
+                    notice = "This is already the newest data (from \(Day.stamp(now))). New data is published at 06:07, 11:07 and 17:07."
+                }
             } else {
                 message = "The downloaded data could not be read."
+                if manual { notice = message }
             }
+        } catch let e as FetchError {
+            message = e.text + (data.map { " Showing the data from \(Day.stamp($0.updated))." } ?? "")
+            if manual { notice = message }
         } catch {
-            message = data == nil ? "No connection. Pull down to try again." : "Offline: showing the data from \(Day.stamp(data!.updated))."
+            message = "No connection. " + (data.map { "Showing the data from \(Day.stamp($0.updated))." } ?? "Try again later.")
+            if manual { notice = message }
         }
     }
 
+    struct FetchError: Error {
+        let status: Int
+        var text: String {
+            switch status {
+            case 404: return "Could not find the data on GitHub (404). If the repository is private, add a GitHub token under Info → Data access."
+            case 401, 403: return "GitHub refused the download (\(status)). Check the GitHub token under Info → Data access."
+            default: return "GitHub answered with error \(status)."
+            }
+        }
+    }
+
+    /// Optional read-only GitHub token, needed only when the repository is private. Kept in the Keychain.
+    var githubToken: String {
+        get { Keychain.read("github-token") ?? "" }
+        set { objectWillChange.send(); Keychain.write("github-token", newValue.trimmingCharacters(in: .whitespacesAndNewlines)) }
+    }
+
     private func fetch(_ name: String) async throws -> Data {
-        var req = URLRequest(url: Store.base.appendingPathComponent(name))
-        req.cachePolicy = .reloadIgnoringLocalCacheData
+        let token = githubToken
+        var req: URLRequest
+        if token.isEmpty {
+            // public raw file; the time parameter skips GitHub's 5-minute CDN cache
+            var c = URLComponents(url: Store.base.appendingPathComponent(name), resolvingAgainstBaseURL: false)!
+            c.queryItems = [URLQueryItem(name: "t", value: String(Int(Date().timeIntervalSince1970)))]
+            req = URLRequest(url: c.url!)
+        } else {
+            // GitHub API: works for private repositories with a token
+            req = URLRequest(url: URL(string: "https://api.github.com/repos/Chris-O77/iOS-app-Snow/contents/data/\(name)?ref=main")!)
+            req.setValue("application/vnd.github.raw+json", forHTTPHeaderField: "Accept")
+            req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+            req.setValue("2022-11-28", forHTTPHeaderField: "X-GitHub-Api-Version")
+        }
+        req.cachePolicy = .reloadIgnoringLocalAndRemoteCacheData
+        req.setValue("no-cache", forHTTPHeaderField: "Cache-Control")
         req.timeoutInterval = 20
         let (d, resp) = try await URLSession.shared.data(for: req)
-        guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw FetchError(status: code) }
         return d
     }
 
@@ -113,5 +158,28 @@ final class Store: ObservableObject {
 
     private func saveHome() {
         UserDefaults.standard.set(["name": home.name, "lat": home.lat, "lon": home.lon], forKey: "home")
+    }
+}
+
+/// Minimal Keychain wrapper for one string value per key.
+enum Keychain {
+    private static func query(_ key: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "PowderHQ", kSecAttrAccount as String: key]
+    }
+    static func read(_ key: String) -> String? {
+        var q = query(key)
+        q[kSecReturnData as String] = true
+        q[kSecMatchLimit as String] = kSecMatchLimitOne
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+    static func write(_ key: String, _ value: String) {
+        SecItemDelete(query(key) as CFDictionary)
+        guard !value.isEmpty else { return }
+        var q = query(key)
+        q[kSecValueData as String] = Data(value.utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(q as CFDictionary, nil)
     }
 }
